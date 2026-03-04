@@ -28,4 +28,4 @@ EXPOSE 7860
 
 # Command to run the web application
 # Gradio handles the hot-reloading and web serving natively with launch()
-CMD ["python", "app_web.py"]
+CMD ["python", "app.py"]

@@ -1,6 +1,7 @@
 import gradio as gr
 import cv2
 import numpy as np
+import time
 from deepface import DeepFace
 
 # Custom CSS focused on mobile-first responsiveness and beautiful UI
@@ -91,6 +92,7 @@ body, .gradio-container {
     border-radius: 12px !important;
     overflow: hidden !important;
     margin-bottom: 10px !important;
+    /* Let height adjust automatically based on aspect ratio */
     height: auto !important;
 }
 
@@ -151,112 +153,189 @@ footer { display: none !important; }
 """
 
 EMOTION_DATA = {
-    'happy':   {'color': (0, 215, 255),   'message': "POSITIVE VIBES"},
-    'sad':     {'color': (255, 120, 0),   'message': "EMOTIONAL DROP"},
-    'angry':   {'color': (0, 0, 255),     'message': "ELEVATED STRESS"},
-    'neutral': {'color': (200, 200, 200), 'message': "SYSTEM NOMINAL"},
-    'surprise':{'color': (255, 0, 255),   'message': "HIGH ATTENTION"},
-    'fear':    {'color': (0, 100, 255),   'message': "ANXIETY SIGNATURE"},
-    'disgust': {'color': (50, 255, 50),   'message': "AVERSION DETECTED"}
+    "happy": {"color": (0, 215, 255), "message": "POSITIVE VIBES"},
+    "sad": {"color": (255, 120, 0), "message": "EMOTIONAL DROP"},
+    "angry": {"color": (0, 0, 255), "message": "ELEVATED STRESS"},
+    "neutral": {"color": (200, 200, 200), "message": "SYSTEM NOMINAL"},
+    "surprise": {"color": (255, 0, 255), "message": "HIGH ATTENTION"},
+    "fear": {"color": (0, 100, 255), "message": "ANXIETY SIGNATURE"},
+    "disgust": {"color": (50, 255, 50), "message": "AVERSION DETECTED"},
 }
+
 
 def draw_hud(frame, emotion, confidence):
     """Draws a scalable HUD on the frame."""
     height, width, _ = frame.shape
-    
+
+    # Scale thickness and fonts based on frame width (helps with mobile resolutions)
     scale_factor = width / 640.0
-    
-    data = EMOTION_DATA.get(emotion, EMOTION_DATA['neutral'])
-    color = data['color']
-    message = data['message']
-    
+
+    data = EMOTION_DATA.get(emotion, EMOTION_DATA["neutral"])
+    color = data["color"]
+    message = data["message"]
+
+    # UI Elements scaling
     thickness = max(2, int(6 * scale_factor))
     font_scale_main = max(0.5, 0.8 * scale_factor)
     font_scale_sub = max(0.3, 0.5 * scale_factor)
     rect_h = int(90 * scale_factor)
-    
+
+    # Bottom gradient overlay for readability
     overlay = frame.copy()
     cv2.rectangle(overlay, (0, height - rect_h), (width, height), (0, 0, 0), -1)
     cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
 
+    # Borders
     cv2.rectangle(frame, (0, 0), (width, height), color, thickness)
-    
+
+    # Corner brackets
     length = int(40 * scale_factor)
     lines = [
-        ((0,0), (length,0)), ((0,0), (0,length)), # TL
-        ((width,0), (width-length,0)), ((width,0), (width,length)), # TR
-        ((0,height), (length,height)), ((0,height), (0,height-length)), # BL
-        ((width,height), (width-length,height)), ((width,height), (width,height-length)) # BR
+        ((0, 0), (length, 0)),
+        ((0, 0), (0, length)),  # TL
+        ((width, 0), (width - length, 0)),
+        ((width, 0), (width, length)),  # TR
+        ((0, height), (length, height)),
+        ((0, height), (0, height - length)),  # BL
+        ((width, height), (width - length, height)),
+        ((width, height), (width, height - length)),  # BR
     ]
     for start, end in lines:
         cv2.line(frame, start, end, color, int(thickness * 1.5))
 
     font = cv2.FONT_HERSHEY_DUPLEX
-    
+
+    # Emotion Label
     label = f"DOMINANT STATE: {emotion.upper()} | MATCH: {confidence:.1f}%"
-    cv2.putText(frame, label, (int(20*scale_factor), height - int(50*scale_factor)), font, font_scale_sub, color, 1)
-    
-    cv2.putText(frame, message, (int(20*scale_factor), height - int(20*scale_factor)), font, font_scale_main, (255, 255, 255), max(1, int(2*scale_factor)))
-    
-    cv2.putText(frame, "AFFECTIVE LOOP v2.1", (width - int(190*scale_factor), int(30*scale_factor)), cv2.FONT_HERSHEY_SIMPLEX, font_scale_sub, color, 1)
-    cv2.putText(frame, "STATUS: ANALYZING", (width - int(190*scale_factor), int(50*scale_factor)), cv2.FONT_HERSHEY_SIMPLEX, font_scale_sub, (0, 255, 0), 1)
+    cv2.putText(
+        frame,
+        label,
+        (int(20 * scale_factor), height - int(50 * scale_factor)),
+        font,
+        font_scale_sub,
+        color,
+        1,
+    )
+
+    # System Message
+    cv2.putText(
+        frame,
+        message,
+        (int(20 * scale_factor), height - int(20 * scale_factor)),
+        font,
+        font_scale_main,
+        (255, 255, 255),
+        max(1, int(2 * scale_factor)),
+    )
+
+    # Top Right Info
+    cv2.putText(
+        frame,
+        "AFFECTIVE LOOP v2.1",
+        (width - int(190 * scale_factor), int(30 * scale_factor)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        font_scale_sub,
+        color,
+        1,
+    )
+    cv2.putText(
+        frame,
+        "STATUS: ANALYZING",
+        (width - int(190 * scale_factor), int(50 * scale_factor)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        font_scale_sub,
+        (0, 255, 0),
+        1,
+    )
 
     return frame
 
+
+last_emotion = "neutral"
+last_confidence = 0.0
+last_process_time = 0
+
+
 def process_frame(input_image):
+    global last_emotion, last_confidence, last_process_time
+
     if input_image is None:
         return None
 
     frame = cv2.cvtColor(input_image, cv2.COLOR_RGB2BGR)
-    
-    try:
-        analysis = DeepFace.analyze(
-            img_path=frame, 
-            actions=['emotion'], 
-            enforce_detection=False, 
-            detector_backend='opencv',
-            silent=True
-        )
-        
-        if analysis and isinstance(analysis, list):
-            result = analysis[0]
-            emotion = result['dominant_emotion']
-            confidence = result['emotion'][emotion]
-        else:
-            emotion = "neutral"
-            confidence = 0.0
+    current_time = time.time()
 
-    except Exception as e:
-        emotion = "neutral"
-        confidence = 0.0
+    # Throttle AI inference to once every 1.5 seconds to prevent CPU overload on cloud servers
+    if current_time - last_process_time > 1.5:
+        try:
+            # Downscale frame specifically for the DeepFace engine to exponentially speed up processing
+            small_frame = cv2.resize(frame, (320, 240))
+            analysis = DeepFace.analyze(
+                img_path=small_frame,
+                actions=["emotion"],
+                enforce_detection=False,
+                detector_backend="opencv",
+                silent=True,
+            )
 
-    frame = draw_hud(frame, emotion, confidence)
+            if analysis and isinstance(analysis, list):
+                result = analysis[0]
+                last_emotion = result["dominant_emotion"]
+                last_confidence = result["emotion"][last_emotion]
+
+            last_process_time = current_time
+        except Exception as e:
+            print(f"DeepFace Error: {e}")
+            last_process_time = current_time
+
+    frame = draw_hud(frame, last_emotion, last_confidence)
     return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
 
 def build_ui():
     theme = gr.themes.Soft(
         primary_hue="cyan",
         secondary_hue="indigo",
         neutral_hue="slate",
-        font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "system-ui"]
+        font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "system-ui"],
     )
-    
+
     with gr.Blocks(theme=theme, css=custom_css, title="Sentient Interface") as demo:
         with gr.Column(elem_classes="main-wrapper"):
             with gr.Column(elem_classes="main-header"):
                 gr.Markdown("<h1 class='main-title'>SENTIENT ENGAGE</h1>")
-                gr.Markdown("<p class='sub-title'>Real-time Affective Computing Engine<br>Emotion & Cognitive State Analysis</p>")
+                gr.Markdown(
+                    "<p class='sub-title'>Real-time Affective Computing Engine<br>Emotion & Cognitive State Analysis</p>"
+                )
 
             with gr.Column(elem_classes="video-card"):
                 with gr.Group(elem_classes="video-container"):
-                    gr.Markdown("<div class='live-label'>&bull; LIVE UPLINK &bull;</div>")
-                    image_in = gr.Image(sources=["webcam"], streaming=True, show_label=False, elem_classes="camera-feed")
-                    image_out = gr.Image(show_label=False, interactive=False, elem_classes="camera-feed")
-                
-                image_in.stream(fn=process_frame, inputs=[image_in], outputs=[image_out], concurrency_limit=2)
-            
+                    gr.Markdown(
+                        "<div class='live-label'>&bull; LIVE UPLINK &bull;</div>"
+                    )
+                    # No fixed height, relies on CSS for dynamic scaling. Mobile first widths.
+                    image_in = gr.Image(
+                        sources=["webcam"],
+                        streaming=True,
+                        show_label=False,
+                        elem_classes="camera-feed",
+                    )
+                    image_out = gr.Image(
+                        show_label=False, interactive=False, elem_classes="camera-feed"
+                    )
+
+                # Connect streaming
+                image_in.stream(
+                    fn=process_frame,
+                    inputs=[image_in],
+                    outputs=[image_out],
+                    concurrency_limit=2,
+                )
+
     return demo
+
 
 if __name__ == "__main__":
     app = build_ui()
-    app.launch()
+    # Bind to 0.0.0.0 to allow external connections on Render
+    app.launch(server_name="0.0.0.0", server_port=7860)
