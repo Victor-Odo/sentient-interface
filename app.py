@@ -73,10 +73,14 @@ body, .gradio-container {
     line-height: 1.4;
 }
 
-/* Video card for responsive sizes */
-.video-card {
+/* Cards for responsive sizes */
+.content-row {
     width: 100%;
-    max-width: 600px;
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.video-card, .output-card {
     background: var(--card-bg);
     border-radius: 24px;
     padding: 10px;
@@ -84,6 +88,35 @@ body, .gradio-container {
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    height: fit-content;
+}
+
+.output-card {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.panel-title {
+    font-family: 'Orbitron', sans-serif;
+    color: var(--accent-color);
+    font-size: 1.2rem;
+    text-align: center;
+    margin-bottom: 5px;
+    letter-spacing: 1px;
+}
+
+.status-box textarea {
+    font-family: 'Orbitron', sans-serif !important;
+    font-weight: bold !important;
+    text-align: center !important;
+    color: #ff007f !important;
+    font-size: 1.2rem !important;
+}
+
+.prob-matrix {
+    border-radius: 12px !important;
+    overflow: hidden !important;
 }
 
 /* Camera feeds must scale naturally to width */
@@ -145,9 +178,8 @@ footer { display: none !important; }
     .sub-title {
         font-size: 1.1rem;
     }
-    .video-card {
+    .video-card, .output-card {
         padding: 1.5rem;
-        max-width: 800px;
     }
 }
 """
@@ -254,13 +286,23 @@ def draw_hud(frame, emotion, confidence):
 last_emotion = "neutral"
 last_confidence = 0.0
 last_process_time = 0
+last_emotion_dict = {
+    "neutral": 1.0,
+    "happy": 0.0,
+    "sad": 0.0,
+    "angry": 0.0,
+    "fear": 0.0,
+    "disgust": 0.0,
+    "surprise": 0.0,
+}
+last_message = "SYSTEM NOMINAL"
 
 
 def process_frame(input_image):
-    global last_emotion, last_confidence, last_process_time
+    global last_emotion, last_confidence, last_process_time, last_emotion_dict, last_message
 
     if input_image is None:
-        return None
+        return None, last_emotion_dict, last_message
 
     frame = cv2.cvtColor(input_image, cv2.COLOR_RGB2BGR)
     current_time = time.time()
@@ -283,13 +325,19 @@ def process_frame(input_image):
                 last_emotion = result["dominant_emotion"]
                 last_confidence = result["emotion"][last_emotion]
 
+                # Update telemetry metrics
+                last_emotion_dict = {k: v / 100.0 for k, v in result["emotion"].items()}
+                last_message = EMOTION_DATA.get(last_emotion, EMOTION_DATA["neutral"])[
+                    "message"
+                ]
+
             last_process_time = current_time
         except Exception as e:
             print(f"DeepFace Error: {e}")
             last_process_time = current_time
 
     frame = draw_hud(frame, last_emotion, last_confidence)
-    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), last_emotion_dict, last_message
 
 
 def build_ui():
@@ -308,27 +356,45 @@ def build_ui():
                     "<p class='sub-title'>Real-time Affective Computing Engine<br>Emotion & Cognitive State Analysis</p>"
                 )
 
-            with gr.Column(elem_classes="video-card"):
-                with gr.Group(elem_classes="video-container"):
-                    gr.Markdown(
-                        "<div class='live-label'>&bull; LIVE UPLINK &bull;</div>"
+            with gr.Row(elem_classes="content-row"):
+                with gr.Column(elem_classes="video-card", scale=2):
+                    with gr.Group(elem_classes="video-container"):
+                        gr.Markdown(
+                            "<div class='live-label'>&bull; LIVE UPLINK &bull;</div>"
+                        )
+                        # No fixed height, relies on CSS for dynamic scaling. Mobile first widths.
+                        image_in = gr.Image(
+                            sources=["webcam"],
+                            streaming=True,
+                            show_label=False,
+                            elem_classes="camera-feed",
+                        )
+                        image_out = gr.Image(
+                            show_label=False,
+                            interactive=False,
+                            elem_classes="camera-feed",
+                        )
+
+                with gr.Column(elem_classes="output-card", scale=1):
+                    gr.Markdown("<h3 class='panel-title'>DIAGNOSTIC TELEMETRY</h3>")
+                    text_out = gr.Textbox(
+                        label="SYSTEM STATUS",
+                        value="SYSTEM NOMINAL",
+                        interactive=False,
+                        elem_classes="status-box",
                     )
-                    # No fixed height, relies on CSS for dynamic scaling. Mobile first widths.
-                    image_in = gr.Image(
-                        sources=["webcam"],
-                        streaming=True,
-                        show_label=False,
-                        elem_classes="camera-feed",
-                    )
-                    image_out = gr.Image(
-                        show_label=False, interactive=False, elem_classes="camera-feed"
+                    label_out = gr.Label(
+                        num_top_classes=7,
+                        label="AFFECTIVE PROBABILITIES",
+                        value={"neutral": 1.0},
+                        elem_classes="prob-matrix",
                     )
 
                 # Connect streaming
                 image_in.stream(
                     fn=process_frame,
                     inputs=[image_in],
-                    outputs=[image_out],
+                    outputs=[image_out, label_out, text_out],
                     concurrency_limit=2,
                 )
 
