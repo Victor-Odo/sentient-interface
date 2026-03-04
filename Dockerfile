@@ -16,8 +16,8 @@ COPY requirements.txt .
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Pre-download DeepFace Emotion weights to speed up first boot
-RUN python -c "from deepface import DeepFace; DeepFace.build_model('Emotion')"
+# Pre-download DeepFace Emotion weights and OpenCV face detectors to speed up first boot
+RUN python -c "import numpy as np; from deepface import DeepFace; dummy_img = np.zeros((100, 100, 3), dtype=np.uint8); DeepFace.analyze(dummy_img, actions=['emotion'], enforce_detection=False, detector_backend='opencv')"
 
 # Copy the rest of the application code
 COPY . .
