@@ -1,6 +1,7 @@
 import gradio as gr
 import cv2
 import numpy as np
+import time
 from deepface import DeepFace
 
 # Custom CSS focused on mobile-first responsiveness and beautiful UI
@@ -212,35 +213,45 @@ def draw_hud(frame, emotion, confidence):
 
     return frame
 
+last_emotion = "neutral"
+last_confidence = 0.0
+last_process_time = 0
+
 def process_frame(input_image):
+    global last_emotion, last_confidence, last_process_time
+    
     if input_image is None:
         return None
 
     frame = cv2.cvtColor(input_image, cv2.COLOR_RGB2BGR)
+    current_time = time.time()
     
-    try:
-        analysis = DeepFace.analyze(
-            img_path=frame, 
-            actions=['emotion'], 
-            enforce_detection=False, 
-            detector_backend='opencv',
-            silent=True
-        )
-        
-        if analysis and isinstance(analysis, list):
-            result = analysis[0]
-            emotion = result['dominant_emotion']
-            confidence = result['emotion'][emotion]
-        else:
-            emotion = "neutral"
-            confidence = 0.0
+    # Throttle AI inference to once every 1.5 seconds to prevent CPU overload on cloud servers
+    if current_time - last_process_time > 1.5:
+        try:
+            # Downscale frame specifically for the DeepFace engine to exponentially speed up processing
+            small_frame = cv2.resize(frame, (320, 240))
+            analysis = DeepFace.analyze(
+                img_path=small_frame, 
+                actions=['emotion'], 
+                enforce_detection=False, 
+                detector_backend='opencv',
+                silent=True
+            )
+            
+            if analysis and isinstance(analysis, list):
+                result = analysis[0]
+                last_emotion = result['dominant_emotion']
+                last_confidence = result['emotion'][last_emotion]
+            
+            last_process_time = current_time
+        except Exception as e:
+            print(f"DeepFace Error: {e}")
+            last_process_time = current_time
 
-    except Exception as e:
-        emotion = "neutral"
-        confidence = 0.0
-
-    frame = draw_hud(frame, emotion, confidence)
+    frame = draw_hud(frame, last_emotion, last_confidence)
     return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
 
 def build_ui():
     theme = gr.themes.Soft(
