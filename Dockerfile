@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y \
 # Copy requirements file first to leverage Docker cache
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies and explicitly force gradio to avoid Render cache issues
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir gradio
 
 # Pre-download DeepFace Emotion weights and OpenCV face detectors to speed up first boot
 RUN python -c "import numpy as np; from deepface import DeepFace; dummy_img = np.zeros((100, 100, 3), dtype=np.uint8); DeepFace.analyze(dummy_img, actions=['emotion'], enforce_detection=False, detector_backend='opencv')"
